@@ -1,2 +1,106 @@
-# Nekketsu-Soccer-Recomp
-A native Windows recompilation of Nekketsu Soccer, featuring widescreen support, smooth motion, and hardware limitation fixes while preserving the original gameplay and pixel art. Bring your own ROM.
+# Nekketsu Soccer Recomp
+
+**Nekketsu Koukou Dodgeball-bu: Soccer-hen (Famicom, 1990) as a native Windows program.**
+
+The original drawings, animations, music, physics and timing, without the slowdown, the flicker and the disappearing
+characters of the old hardware. Widescreen and smooth motion are there for those who want them.
+
+![A match in the original 4:3 picture](screenshots/original.png)
+
+> [!IMPORTANT]
+> **You need your own, legally obtained copy of the game.** This program contains no game data, no graphics, no music and no
+> game code, and it does not work without your copy. Please do not ask for one here.
+
+## Supported game
+
+Only this one game works. Compare your file before you download:
+
+| | |
+|---|---|
+| ROM | **Nekketsu Koukou Dodgeball-bu - Soccer Hen (Japan).nes** |
+| Japanese title | 熱血高校ドッジボール部 サッカー編 |
+| Platform, year, region | Famicom / NES, 1990, Japan |
+| Format | iNES (`.nes`): a 16-byte header that begins with `4E 45 53 1A` ("NES"), then the game's 262,144 bytes |
+| File size | **262,160 bytes** (with the header) |
+
+| | Whole file, with the header | Game data only, without the header |
+|---|---|---|
+| Size | 262,160 bytes | 262,144 bytes |
+| CRC32 | `4E6E3334` | `64FD3BA6` |
+| MD5 | `9C05CE01FD6026D6D25ED6C9788F02CD` | `D3CFA3FFD3414A94B6CE768E27D729EE` |
+| SHA-1 | `A8D78B7FCFDCE87BBCBF8D34824F42AA7A98B182` | `ED8A0B142B42BB7571D97CA934AB58E7C3295716` |
+| SHA-256 | `64FDC94955110C3B0683C6556E08D51A568EFDC39F33CD6BA466E99F7D95A7C1` | `558897A4E2083B95BD77D230E1F2CF932800A01B0BA246F1D84C3AA64B236F21` |
+
+**The program checks the SHA-1 of the game data only (right column).** The hashes of the whole file are those of the usual header,
+`4E 45 53 1A 08 10 40 00 00 00 00 00 00 00 00 00`. A correct copy whose header differs has other hashes for the whole file and still
+works; so does a copy without a header.
+
+> [!WARNING]
+> **The sequel, *Kunio-kun no Nekketsu Soccer League*, is not supported.** It is a different game. *Nintendo World Cup*, the
+> version made for other countries, is not supported either.
+
+## Features
+
+| | By default | Can be changed to |
+|---|---|---|
+| Picture | Original 4:3 | 16:9, 21:9 or 32:9, showing more of the pitch |
+| Motion | The original's steps | Smooth, 60 pictures a second |
+| Hardware slowdown | Removed | As on the original hardware |
+| Flicker and disappearing characters | Removed | As on the original hardware |
+| Window | Window | Full screen |
+
+Also: volume, keyboard and gamepad buttons for two players. Every change is saved at once, in one window. There are no
+commands to type and no files to edit.
+
+| Widescreen 16:9 | Settings |
+|---|---|
+| ![A match in widescreen](screenshots/widescreen.png) | ![The settings window](screenshots/settings.png) |
+
+## Installation
+
+1. Download **Nekketsu-Soccer-Recomp-1.0.zip** from [Releases](../../releases).
+2. Extract the whole zip file, for example to the desktop.
+3. Open **Nekketsu-Soccer-Recomp.exe**.
+4. Choose your copy of the game once: the unmodified Japanese version, as an `.nes` file ([which one exactly](#supported-game)).
+
+You can play at once. The first time, the program also prepares the game for your computer in the background, which takes a few
+minutes. To remove the program, delete its folder.
+
+**Requirements:** Windows 10 or later, 64-bit. Nothing else has to be installed.
+
+**If Windows shows "Windows protected your PC":** the program is not signed with a paid certificate. Choose *More info*, then
+*Run anyway*, if you downloaded it from this page. The SHA-256 of the zip file is in the release notes.
+
+## Controls
+
+| | Keyboard | Gamepad |
+|---|---|---|
+| Move | Arrow keys | D-pad or left stick |
+| Pass | Z | A |
+| Shoot | X | X |
+| Start, pause | Enter | Start |
+| Select | \\ | Back |
+| Back to the settings (your place is kept) | Escape | |
+| Full screen | F11 | |
+
+All buttons can be changed in the settings.
+
+## Questions
+
+**My file is refused.** It has to be exactly the [supported game](#supported-game), not its sequel. Translated, patched or otherwise changed files are not accepted.
+
+**Does my copy of the game leave my computer?** No. It is copied into the program's folder and used only there.
+
+**Why is there a compiler inside?** The program is given away without any game code. Your computer makes that from your own copy.
+
+## Licence and credits
+
+Free of charge for noncommercial use; it may not be sold. The program is built with
+[NESRecomp](https://github.com/mstan/nesrecomp) by Matthew Stanley, under the
+[PolyForm Noncommercial License 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0) and its
+[additional permissions](https://github.com/mstan/nesrecomp/blob/main/PERMISSIONS.md).
+It also contains work of the SDL, LLVM, TriCNES, emu2413, zlib and mingw-w64 projects and others:
+see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) and the folder [licenses](licenses).
+
+This is an independent fan project. It is not made, approved or supported by the owners of the original game. The game, its name
+and its characters belong to their owners; the screenshots only show what the program does.
