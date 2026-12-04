@@ -23,17 +23,28 @@ Only this one game works. Compare your file before you download:
 | Format | iNES (`.nes`): a 16-byte header that begins with `4E 45 53 1A` ("NES"), then the game's 262,144 bytes |
 | File size | **262,160 bytes** (with the header) |
 
-| | Whole file, with the header | Game data only, without the header |
-|---|---|---|
-| Size | 262,160 bytes | 262,144 bytes |
-| CRC32 | `4E6E3334` | `64FD3BA6` |
-| MD5 | `9C05CE01FD6026D6D25ED6C9788F02CD` | `D3CFA3FFD3414A94B6CE768E27D729EE` |
-| SHA-1 | `A8D78B7FCFDCE87BBCBF8D34824F42AA7A98B182` | `ED8A0B142B42BB7571D97CA934AB58E7C3295716` |
-| SHA-256 | `64FDC94955110C3B0683C6556E08D51A568EFDC39F33CD6BA466E99F7D95A7C1` | `558897A4E2083B95BD77D230E1F2CF932800A01B0BA246F1D84C3AA64B236F21` |
+**The whole file, with the usual header** (what most tools show):
 
-**The program checks the SHA-1 of the game data only (right column).** The hashes of the whole file are those of the usual header,
-`4E 45 53 1A 08 10 40 00 00 00 00 00 00 00 00 00`. A correct copy whose header differs has other hashes for the whole file and still
-works; so does a copy without a header.
+| | |
+|---|---|
+| Size | 262,160 bytes |
+| CRC32 | `4E6E3334` |
+| MD5 | `9C05CE01FD6026D6D25ED6C9788F02CD` |
+| SHA-1 | `A8D78B7FCFDCE87BBCBF8D34824F42AA7A98B182` |
+| SHA-256 | `64FDC94955110C3B0683C6556E08D51A568EFDC39F33CD6BA466E99F7D95A7C1` |
+
+**The game data only, without the header** (the program checks this SHA-1):
+
+| | |
+|---|---|
+| Size | 262,144 bytes |
+| CRC32 | `64FD3BA6` |
+| MD5 | `D3CFA3FFD3414A94B6CE768E27D729EE` |
+| SHA-1 | `ED8A0B142B42BB7571D97CA934AB58E7C3295716` |
+| SHA-256 | `558897A4E2083B95BD77D230E1F2CF932800A01B0BA246F1D84C3AA64B236F21` |
+
+The usual header is `4E 45 53 1A 08 10 40 00 00 00 00 00 00 00 00 00`. A correct copy whose header differs has other hashes for the
+whole file and still works; so does a copy without a header.
 
 > [!WARNING]
 > **The sequel, *Kunio-kun no Nekketsu Soccer League*, is not supported.** It is a different game. *Nintendo World Cup*, the
