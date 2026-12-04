@@ -2,6 +2,8 @@
 
 **Nekketsu Koukou Dodgeball-bu: Soccer-hen (Famicom, 1990) as a native Windows program.**
 
+By **[AthbiStudio](https://athbistudio.pages.dev/)**
+
 The original drawings, animations, music, physics and timing, without the slowdown, the flicker and the disappearing
 characters of the old hardware. Widescreen and smooth motion are there for those who want them.
 
