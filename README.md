@@ -69,6 +69,10 @@ commands to type and no files to edit.
 |---|---|
 | ![A match in widescreen](screenshots/widescreen.png) | ![The settings window](screenshots/settings.png) |
 
+https://github.com/user-attachments/assets/456a6bba-7cdb-448a-8677-d0571c7ef0b5
+
+
+
 ## Installation
 
 1. Download **Nekketsu-Soccer-Recomp-1.0.zip** from [Releases](../../releases).
