@@ -110,9 +110,14 @@ All buttons can be changed in the settings.
 
 **Why is there a compiler inside?** The program is given away without any game code. Your computer makes that from your own copy.
 
+## Source code
+
+The source of this program is in this repository; [BUILDING.md](BUILDING.md) says how to build it. It contains no part of the
+game either: building it needs your own copy, as playing does.
+
 ## Licence and credits
 
-Free of charge for noncommercial use; it may not be sold. The program is built with
+Free of charge for noncommercial use; it may not be sold. The source code here is under the same terms ([LICENSE](LICENSE)). The program is built with
 [NESRecomp](https://github.com/mstan/nesrecomp) by Matthew Stanley, under the
 [PolyForm Noncommercial License 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0) and its
 [additional permissions](https://github.com/mstan/nesrecomp/blob/main/PERMISSIONS.md).

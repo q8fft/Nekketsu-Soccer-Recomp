@@ -1,0 +1,54 @@
+# Building Nekketsu Soccer Recomp from source
+
+This is the source of the released program, [Nekketsu Soccer Recomp 1.0](../../releases/tag/v1.0). It contains no part of the
+game: you need your own copy of the [supported game](README.md#supported-game) to build it, as you do to play it.
+
+## What you need
+
+- Windows 10 or later, 64-bit
+- [Visual Studio 2022](https://visualstudio.microsoft.com/) with *Desktop development with C++* (MSVC, CMake and Ninja come with it).
+  The 1.0 release was built with MSVC 14.43 (Visual Studio 17.13).
+- [Python](https://www.python.org/) 3.11 or later; for the package also `pip install numpy pillow`
+- [Git](https://git-scm.com/)
+- For the package only: the [Android NDK r29](https://developer.android.com/ndk/downloads), whose `clang.exe` compiles the
+  player's copy of the game on the player's own computer. Any LLVM folder with `bin\clang.exe` and `bin\libwinpthread-1.dll` can be
+  given instead (`--llvm`); the 1.0 release has the NDK r29's.
+- Your own copy of the game (`.nes`). It is read while building and is not copied anywhere.
+
+## Build
+
+```powershell
+git clone --recursive https://github.com/q8fft/Nekketsu-Soccer-Recomp.git
+cd Nekketsu-Soccer-Recomp
+.\tools\build.ps1 -Rom C:\path\to\your-copy.nes
+python tools\package.py --rom C:\path\to\your-copy.nes
+```
+
+`build.ps1` builds in `build\`: the engine (`nes_game.exe`), the launcher (`Nekketsu-Soccer-Recomp.exe`) and NESRecomp itself.
+NESRecomp translates your copy into C there, in `build\cycle-nes_game\generated\`, only to learn where the hooks of `game.toml` are;
+that code is not compiled into the programs. `package.py` puts everything together as the release has it, in
+`package\out\Nekketsu-Soccer-Recomp\` and `package\Nekketsu-Soccer-Recomp-1.0.zip`, and then searches the folder for any piece of
+your copy and for your user name. Open `Nekketsu-Soccer-Recomp.exe` there and choose your copy, as with the release.
+
+The programs built from this source do what the 1.0 release does. One difference: 1.0 also declared one hook site in `game.toml`
+that it never used, which is left out here. So the game compiled on a player's computer gets another name, and a package built
+from this source compiles it once more on its first start instead of using what 1.0 compiled.
+
+## What is where
+
+| | |
+|---|---|
+| `src/game.c` | the engine's options, the opening picture, the original 4:3 picture, the way back to the settings |
+| `src/picture.c`, `src/pitch.c` | the picture without flicker or disappearing characters, smooth motion, the wide views |
+| `src/pace.c` | matches without the hardware's slowdown |
+| `src/overlay.c` | frame rate and timing over the picture (F3) |
+| `src/native.c` | loads the game as compiled on the player's computer |
+| `src/launcher.c`, `src/settings.*` | the program people open: choosing their copy, the settings window, compiling in the background |
+| `game.toml`, `cycle_seeds.txt` | what NESRecomp needs to know of the game: where the hooks are, where code starts (addresses only) |
+| `tools/` | build, package, and the two small generators they use |
+| `third_party/nesrecomp` | [NESRecomp](https://github.com/mstan/nesrecomp), as a Git submodule, unchanged |
+
+## Licence
+
+See [LICENSE](LICENSE), [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) and [licenses](licenses). NESRecomp is under the PolyForm
+Noncommercial License 1.0.0 with its additional permissions: nothing built from it may be sold.

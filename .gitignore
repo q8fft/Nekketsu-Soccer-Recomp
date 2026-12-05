@@ -1,0 +1,5 @@
+/build/
+/package/out/
+/package/*.zip
+*.nes
+__pycache__/

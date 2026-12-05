@@ -1,0 +1,74 @@
+#include <windows.h>
+#include <commctrl.h>
+#include "settings.h"
+
+1 ICON "ball.ico"
+
+1 VERSIONINFO
+FILEVERSION 1,0,0,0
+PRODUCTVERSION 1,0,0,0
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "FileDescription", "Nekketsu Soccer Recomp"
+            VALUE "ProductName", "Nekketsu Soccer Recomp"
+            VALUE "FileVersion", "1.0"
+            VALUE "ProductVersion", "1.0"
+        END
+    END
+    BLOCK "VarFileInfo" BEGIN VALUE "Translation", 0x409, 1200 END
+END
+
+ID_WINDOW DIALOGEX 0, 0, 404, 250
+STYLE DS_SETFONT | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX
+EXSTYLE WS_EX_APPWINDOW
+CAPTION "Nekketsu Soccer Recomp"
+FONT 9, "Segoe UI"
+BEGIN
+    DEFPUSHBUTTON   "&Play", ID_PLAY, 8, 8, 120, 24
+    PUSHBUTTON      "&Continue where you left off", ID_GO_ON, 134, 8, 120, 24
+
+    GROUPBOX        "Picture", -1, 8, 40, 184, 76
+    LTEXT           "S&hape:", -1, 16, 55, 40, 8
+    COMBOBOX        ID_SHAPE, 60, 53, 124, 80, CBS_DROPDOWNLIST | WS_TABSTOP | WS_VSCROLL
+    LTEXT           "&Window:", -1, 16, 73, 40, 8
+    COMBOBOX        ID_FULL, 60, 71, 124, 80, CBS_DROPDOWNLIST | WS_TABSTOP | WS_VSCROLL
+    AUTOCHECKBOX    "S&mooth motion", ID_SMOOTH, 16, 94, 168, 12
+
+    GROUPBOX        "Original hardware limits", -1, 8, 120, 184, 48
+    AUTOCHECKBOX    "&Remove slowdown", ID_PACE, 16, 133, 168, 12
+    AUTOCHECKBOX    "Remove &flicker and disappearing characters", ID_SPRITES, 16, 149, 172, 12
+
+    GROUPBOX        "Sound", -1, 8, 172, 184, 36
+    LTEXT           "&Volume:", -1, 16, 187, 32, 8
+    CONTROL         "Volume", ID_VOLUME, TRACKBAR_CLASS, TBS_HORZ | TBS_AUTOTICKS | WS_TABSTOP, 46, 182, 114, 20
+    RTEXT           "", ID_PERCENT, 160, 187, 24, 8
+
+    GROUPBOX        "Controls", -1, 200, 40, 196, 168
+    COMBOBOX        ID_PLAYER, 208, 53, 60, 80, CBS_DROPDOWNLIST | WS_TABSTOP | WS_VSCROLL
+    COMBOBOX        ID_SOURCE, 274, 53, 114, 80, CBS_DROPDOWNLIST | WS_TABSTOP | WS_VSCROLL
+    LTEXT           "Keyboard", -1, 208, 72, 88, 8
+    LTEXT           "Gamepad", -1, 301, 72, 88, 8
+    PUSHBUTTON      "", ID_KEYS + 0, 208, 82, 88, 14
+    PUSHBUTTON      "", ID_KEYS + 1, 208, 97, 88, 14
+    PUSHBUTTON      "", ID_KEYS + 2, 208, 112, 88, 14
+    PUSHBUTTON      "", ID_KEYS + 3, 208, 127, 88, 14
+    PUSHBUTTON      "", ID_KEYS + 4, 208, 142, 88, 14
+    PUSHBUTTON      "", ID_KEYS + 5, 208, 157, 88, 14
+    PUSHBUTTON      "", ID_KEYS + 6, 208, 172, 88, 14
+    PUSHBUTTON      "", ID_KEYS + 7, 208, 187, 88, 14
+    PUSHBUTTON      "", ID_PADS + 0, 300, 82, 88, 14
+    PUSHBUTTON      "", ID_PADS + 1, 300, 97, 88, 14
+    PUSHBUTTON      "", ID_PADS + 2, 300, 112, 88, 14
+    PUSHBUTTON      "", ID_PADS + 3, 300, 127, 88, 14
+    PUSHBUTTON      "", ID_PADS + 4, 300, 142, 88, 14
+    PUSHBUTTON      "", ID_PADS + 5, 300, 157, 88, 14
+    PUSHBUTTON      "", ID_PADS + 6, 300, 172, 88, 14
+    PUSHBUTTON      "", ID_PADS + 7, 300, 187, 88, 14
+
+    LTEXT           "In the game: Escape comes back to this window, F11 switches full screen. Changes are saved at once.", -1, 8, 215, 310, 8
+    LTEXT           "The game is being prepared for this computer in the background. You can play now.", ID_PREPARING, 8, 230, 300, 8
+    PUSHBUTTON      "Restore &defaults", ID_RESET, 318, 228, 78, 14
+END

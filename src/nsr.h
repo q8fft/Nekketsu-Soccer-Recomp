@@ -1,0 +1,37 @@
+/* nsr.h - what the parts of Nekketsu Soccer Recomp share. */
+#pragma once
+#include "cyc_mod.h"
+
+#include <stdbool.h>
+#include <stdint.h>
+
+static inline uint8_t nsr_peek(uint16_t a) { return cyc_mod_peek(a); }
+unsigned long nsr_frame(void);                       /* game.c: machine frames since the start */
+
+/* picture.c */
+bool nsr_sprites(const char *how);                   /* "all" or "console" */
+bool nsr_view(const char *how);                      /* "narrow", "wide", "21:9", "32:9" or "fit" */
+bool nsr_motion(const char *how);                    /* "smooth" or "steps" */
+bool nsr_sprites_all(void);
+bool nsr_motion_smooth(void);
+uint32_t *art_load_png(const char *path, int *w, int *h);    /* w x h ARGB (free() it), or NULL */
+const uint8_t *art_rom(void);                        /* the cartridge: PRG, then CHR; NULL without one */
+
+/* pace.c */
+bool nsr_pace(const char *how);                      /* "steady" or "console" */
+bool nsr_pace_steady(void);
+
+/* overlay.c */
+bool nsr_overlay(const char *how);                   /* "on" or "off" */
+void nsr_overlay_event(const void *event);
+void nsr_overlay_frame_begin(void);
+void nsr_overlay_frame_end(void);
+const uint32_t *nsr_overlay_present(const uint32_t *picture, int *width, int *height);
+
+/* pitch.c: the ground of the match, for the parts of a wide picture the console does not draw */
+enum { PITCH_W = 1024, PITCH_H = 480 };
+bool pitch_line(int y);                              /* the screen's row shows the pitch, not the status bar */
+bool pitch_screen(int wx, int wy, int *x, int *y);   /* where a place of the pitch is on the picture; false without a pitch */
+void pitch_shift(int x, int y);                      /* the view between two steps (picture.c) */
+void pitch_pan(int columns);                         /* the picture is of a place this far to the right */
+bool pitch_ground(uint32_t *out);                    /* the game's own ground, 256 x 240 */

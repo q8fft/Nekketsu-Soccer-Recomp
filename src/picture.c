@@ -1,0 +1,646 @@
+/* picture.c - the picture of a match as the player sees it: every sprite, smooth motion, a wide view.
+ *
+ * The machine draws its picture exactly as the console does; this file never writes RAM, OAM, CIRAM,
+ * CHR or registers. It installs a stock-width compositor (cyc_render.h) that rebuilds the presented
+ * picture from the PPU's own background capture plus the frame's OAM drawn by the NES rules, and on
+ * the way:
+ *
+ *   --sprites all   draws every sprite of a line, not only the first eight, and the men the console
+ *                   had no slots left for
+ *   --motion smooth moves the picture between the game's steps
+ *   --view wide ... draws the pitch on both sides of the console's picture: its ground and everybody
+ *                   on it, from the places the game has them at
+ *
+ * Whose piece is each OAM slot: observation-only entry hooks at 0E:DA05 (object draw), 0E:D191 (end
+ * of the draw) and 0F:FECE (OAM DMA) record which object each slot of the shown frame came from.
+ * They return 0: the game runs unchanged.
+ */
+#include "nsr.h"
+#include "cyc_core.h"
+#include "cyc_render.h"
+#include "cyc_video.h"
+#include "mod_function_hooks.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define STB_IMAGE_STATIC
+#define STB_IMAGE_IMPLEMENTATION
+#define STBI_ONLY_PNG
+#define STBI_NO_HDR
+#define STBI_NO_LINEAR
+#if defined(_MSC_VER)
+#pragma warning(push, 0)
+#endif
+#include "stb_image.h"
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#endif
+
+#define SHARED_TILES 0xC0
+enum { FRAMES = 42, ORIGINAL_TEAMS = 13 };              /* the game's animation frames of a player; its teams */
+
+/* A PNG as w x h ARGB (free() it), or NULL. */
+uint32_t *art_load_png(const char *path, int *w, int *h)
+{
+    int ch;
+    unsigned char *px = stbi_load(path, w, h, &ch, 4);
+    if (!px) return NULL;
+    size_t n = (size_t)*w * (size_t)*h;
+    uint32_t *out = malloc(n * 4);
+    for (size_t i = 0; out && i < n; i++)
+        out[i] = (uint32_t)px[4 * i + 3] << 24 | (uint32_t)px[4 * i] << 16 | (uint32_t)px[4 * i + 1] << 8 | px[4 * i + 2];
+    stbi_image_free(px);
+    return out;
+}
+
+/* ---- draw-time attribution ----------------------------------------------------------
+ *
+ * Which object every OAM slot of the displayed frame belongs to, observed as the game draws:
+ *   0E:DA05  draws object $34 from the OAM cursor down: $0512, with $0300 borrowing when the 64
+ *            slots are full. Shadows and markers come through here too, with $B3 = 3.
+ *   0E:D191  hides every slot below the cursor: the draw is over.
+ *   0F:FECE  OAM DMA in the NMI: the slots as they are now (a draw still in progress tears, as on
+ *            the console) are what the next picture shows.
+ * The minimap markers are written before the first object, so the slots above it belong to no object. */
+
+typedef struct {
+    uint8_t obj, kind, frame;                           /* obj 0xFF: none */
+    bool    mirror;
+    int16_t x, line;                                    /* the middle and the anchor row on the screen */
+} Owner;
+static Owner   s_build[64], s_shown[64];
+static uint8_t s_bytes[64][4];                          /* a slot's OAM bytes when s_build was set */
+static bool    s_open, s_first_seen, s_shown_valid;
+static int     s_open_at, s_first_at;
+static Owner   s_open_owner;
+
+/* Men the console had no slots left for, the last one it began included (it stops in the
+ * middle of him); the nearest are drawn last. `--sprites all` draws them under the others. */
+typedef struct { uint8_t obj, row, frame; bool right; int16_t x, y; } Lost;
+static struct { Lost man[12]; int n; } s_lost_build, s_lost_done, s_lost;
+
+/* Everybody's place, the ball's too, when the game drew him or would have, had he been near: for
+ * the parts of a wide picture the console does not draw. */
+typedef struct { Owner o; uint8_t row, marks; bool up; int16_t z; int x, far; } Man;      /* x, far: on the pitch */
+static struct { Man man[13]; unsigned seen; } s_all_build, s_all;
+typedef struct { int x, y, z, dx, dy, dz; unsigned long since; } Went;      /* his last place, and how far the one before was */
+static Went s_went[13];
+
+static int cursor16(void) { return (int)(int8_t)nsr_peek(0x0300) * 256 + nsr_peek(0x0512); }
+
+/* Slots at byte offsets from, from-4, ... down to (not including) down_to. */
+static void fill(Owner *map, int from, int down_to, Owner o)
+{
+    for (int c = from; c > down_to; c -= 4)
+        if (c >= 0 && c < 256) {
+            map[c / 4] = o;
+            if (map == s_build)
+                for (int b = 0; b < 4; b++) s_bytes[c / 4][b] = nsr_peek((uint16_t)(0x0200 + c + b));
+        }
+}
+
+static void close_open(int now)
+{
+    if (s_open) fill(s_build, s_open_at, now, s_open_owner);
+    const Owner *o = &s_open_owner;
+    if (s_open && now < 0 && o->obj < 12 && o->kind < 2 && o->frame < FRAMES && s_lost_build.n < 12)
+        s_lost_build.man[s_lost_build.n++] = (Lost){ o->obj, nsr_peek((uint16_t)(0x0451 + o->obj)), o->frame, o->mirror, o->x, o->line };
+    s_open = false;
+}
+
+static int pos(uint16_t lo, uint16_t hi, uint8_t x) { return nsr_peek((uint16_t)(lo + x)) | nsr_peek((uint16_t)(hi + x)) << 8; }
+
+static Owner owner(uint8_t x)
+{
+    uint8_t c0 = nsr_peek((uint16_t)(0xC0 + x)), frame = c0 & 0x7F;
+    Owner o = { x, nsr_peek((uint16_t)(0xB3 + x)), frame, (c0 & 0x80) != 0,
+                (int16_t)(pos(0x43, 0x51, x) - pos(0xD5, 0xD6, 0)),
+                (int16_t)(237 - (pos(0x6D, 0x7B, x) + pos(0x97, 0xA5, x) - pos(0xD7, 0xD8, 0))) };
+    return o;
+}
+
+static void place(Owner o)
+{
+    uint8_t i = o.obj, marks = nsr_peek((uint16_t)(0x0439 + i));
+    int16_t z = (int16_t)pos(0x97, 0xA5, i);
+    s_all_build.man[i] = (Man){ o, nsr_peek((uint16_t)(0x0451 + i)), marks, i < 12 ? (marks & 0x80) != 0 : z != 0 && (nsr_peek(0x0408) & 0x7F) >= 5,
+                                z, pos(0x43, 0x51, i), pos(0x6D, 0x7B, i) };
+}
+
+static int on_draw(uint16_t addr)
+{
+    (void)addr;
+    int now = cursor16();
+    close_open(now);
+    uint8_t x = nsr_peek(0x34);
+    if (x < 14) {
+        s_open_owner = owner(x);
+        if (x < 13 && s_open_owner.kind < 3) { place(s_open_owner); s_all_build.seen |= 1u << x; }
+        s_open_at = now;
+        s_open = true;
+    }
+    if (!s_first_seen) { s_first_seen = true; s_first_at = now; }
+    return 0;
+}
+
+static int on_hide(uint16_t addr)
+{
+    (void)addr;
+    int now = cursor16();
+    close_open(now);
+    const Owner none = { 0xFF, 0xFF, 0xFF, false, 0, 0 };
+    fill(s_build, now, -4, none);                               /* hidden by D191 */
+    if (s_first_seen) fill(s_build, 252, s_first_at, none);     /* above the first object: markers */
+    s_first_seen = false;
+    s_lost_done = s_lost_build;
+    s_lost_build.n = 0;
+    for (uint8_t i = 0; i < 13; i++) {
+        if (s_all_build.seen >> i & 1) continue;
+        const Owner o = owner(i);
+        const int up = (int16_t)(pos(0x6D, 0x7B, i) + pos(0x97, 0xA5, i) - pos(0xD7, 0xD8, 0));
+        const bool near = abs(pos(0x43, 0x51, i) - pos(0xD5, 0xD6, 0) - 0x80) < 0xA0 && up >= 0 && up < 0x120;      /* the game draws those; not this one */
+        if (!s_all_build.seen || near) s_all_build.man[i].o.kind = 0xFF; else place(o);
+    }
+    s_all_build.seen = 0;
+    return 0;
+}
+
+static int on_dma(uint16_t addr)
+{
+    (void)addr;
+    memcpy(s_shown, s_build, sizeof s_shown);
+    s_lost = s_lost_done;
+    s_all = s_all_build;
+    for (int i = 0; i < 13; i++) {
+        const Man *m = &s_all.man[i];
+        Went *w = &s_went[i];
+        if (m->x == w->x && m->far == w->y && m->z == w->z) continue;
+        *w = (Went){ m->x, m->far, m->z, w->x - m->x, w->y - m->far, w->z - m->z, nsr_frame() + 1 };     /* on the next picture */
+        if (abs(w->dx) > 24 || abs(w->dy) > 24 || abs(w->dz) > 24) w->dx = w->dy = w->dz = 0;
+    }
+    if (s_open) {
+        int now = cursor16();
+        fill(s_shown, s_open_at, now, s_open_owner);
+        /* 0E:DB47-DB89 writes a piece's bytes, then lowers $0512: the slot at
+         * the cursor still holds its last owner's piece if its bytes are the
+         * ones recorded then, and otherwise (part of) the open object's. */
+        if (now >= 0 && now < 256) {
+            bool same = true;
+            for (int b = 0; b < 4; b++) same &= nsr_peek((uint16_t)(0x0200 + now + b)) == s_bytes[now / 4][b];
+            if (!same) s_shown[now / 4] = s_open_owner;
+        }
+    }
+    s_shown_valid = true;
+    return 0;
+}
+
+/* ---- smooth movement ---------------------------------------------------------------
+ *
+ * The game moves everything once a step: three frames at an even pace (pace.c). With
+ * `--motion smooth` the picture goes from one step's places to the next one's over those
+ * frames, the pitch under it as well, so it is at the game's places on the third. Only the
+ * picture: the game does not know. People's and the ball's drawings keep their own timing. */
+enum { STEP = 3, JUMP = 24, PITCH_LINES = 192, SPRITE_LINES = 193, PARTS = 6 };
+typedef struct { int16_t x, y, on; } Place;
+typedef struct { uint32_t pic[256 * PITCH_LINES]; int x, y; Place at[14][PARTS]; } Step;     /* x, y: the pitch's corner on the screen */
+static bool s_smooth;
+static Step s_step[2];
+static int  s_now, s_age = STEP;                             /* the last step and its age */
+static int  s_dx, s_dy, s_mx, s_my;                         /* how far the pitch and the men are from the game's places */
+static unsigned long s_step_frame;
+
+static int part(const Owner *o) { return o->kind < 3 ? o->kind : 3 + o->frame % 3; }        /* himself; his shadow, his number */
+
+static bool far_off(int d) { return d > JUMP || d < -JUMP; }
+
+/* How far from its place in the game an object's drawing is this frame. */
+static void glide(const Owner *o, int *dx, int *dy)
+{
+    *dx = *dy = 0;
+    if (s_age >= STEP || o->obj >= 14) return;
+    const Step *a = &s_step[s_now ^ 1], *b = &s_step[s_now];
+    const Place *p = &a->at[o->obj][part(o)], *q = &b->at[o->obj][part(o)];
+    int x = p->on ? p->x - a->x - (q->x - b->x) : 0, y = p->on ? p->y - a->y - (q->y - b->y) : 0;
+    if (far_off(x) || far_off(y)) x = y = 0;
+    *dx = s_mx + x * (STEP - 1 - s_age) / STEP;
+    *dy = s_my + y * (STEP - 1 - s_age) / STEP;
+}
+
+/* `out` is the pitch at the game's places; moves it to where the view is now. The game
+ * scrolls a frame or two before it redraws everybody: the men's places say when a step begins. */
+static void glide_view(uint32_t *out)
+{
+    static Place at[14][PARTS];
+    static Step now;
+    s_dx = s_dy = s_mx = s_my = 0;
+    if (!s_smooth || !s_shown_valid || !pitch_screen(0, 0, &now.x, &now.y)) { s_age = STEP; return; }
+    memset(at, 0, sizeof at);
+    for (int i = 0; i < 64; i++) {
+        const Owner *o = &s_shown[i];
+        if (o->obj < 14) at[o->obj][part(o)] = (Place){ o->x, o->line, 1 };
+    }
+    memcpy(now.pic, out, sizeof now.pic);
+    bool step = memcmp(at, s_step[s_now].at, sizeof at) != 0;
+    if (step) {
+        s_now ^= 1;
+        s_age = 0;
+        memcpy(s_step[s_now].at, at, sizeof at);
+    } else if (nsr_frame() != s_step_frame && s_age < STEP) s_age++;
+    s_step_frame = nsr_frame();
+    Step *a = &s_step[s_now ^ 1], *b = &s_step[s_now];
+    if (step || (b->x == now.x && b->y == now.y)) {
+        b->x = now.x;
+        b->y = now.y;
+        memcpy(b->pic, now.pic, sizeof b->pic);
+    }
+    if (far_off(b->x - a->x) || far_off(b->y - a->y) || far_off(now.x - b->x) || far_off(now.y - b->y)) s_age = STEP;
+    if (s_age >= STEP) return;
+    s_mx = (a->x - b->x) * (STEP - 1 - s_age) / STEP;
+    s_my = (a->y - b->y) * (STEP - 1 - s_age) / STEP;
+    s_dx = s_mx + b->x - now.x;
+    s_dy = s_my + b->y - now.y;
+    if (!s_dx && !s_dy) return;
+    const Step *from[3] = { &now, b, a };
+    for (int r = 0; r < PITCH_LINES; r++)
+        for (int c = 8; c < 256; c++)                       /* the console keeps the first eight columns */
+            for (int i = 0; i < 3; i++) {
+                int u = c - s_dx + from[i]->x - now.x, v = r - s_dy + from[i]->y - now.y;
+                if (u < 8 || u > 255 || v < 0 || v >= PITCH_LINES) continue;        /* it did not see this place */
+                out[r * 256 + c] = from[i]->pic[v * 256 + u];
+                break;
+            }
+}
+
+/* ---- the NES sprite pass ---------------------------------------------------------- */
+
+static bool hooks_on(void)
+{
+    return nes_mod_set_function_hook_enabled("art.draw", 1) && nes_mod_set_function_hook_enabled("art.hide", 1) &&
+           nes_mod_set_function_hook_enabled("art.dma", 1);
+}
+
+static int compose(uint32_t *out, int width, int height, int native_x0, const uint32_t *native, void *user);
+
+static void art_compositor_on(void)
+{
+    cyc_render_capture_background(true);
+    cyc_render_set_stock_compositing(true);
+    cyc_render_set_compositor(compose, NULL);
+}
+
+bool nsr_motion(const char *how)
+{
+    s_smooth = !strcmp(how, "smooth");
+    if (!s_smooth) return !strcmp(how, "steps");
+    art_compositor_on();
+    return hooks_on();
+}
+
+static bool s_all_sprites = true;
+
+bool nsr_sprites_all(void) { return s_all_sprites; }
+bool nsr_motion_smooth(void) { return s_smooth; }
+
+bool nsr_sprites(const char *how)
+{
+    s_all_sprites = !strcmp(how, "all");
+    if (!s_all_sprites) return !strcmp(how, "console");
+    art_compositor_on();
+    return hooks_on();
+}
+
+static const uint8_t *s_rom;                            /* PRG, then CHR */
+static uint8_t  prg(unsigned bank, unsigned a) { return s_rom[bank * 0x2000 + (a & 0x1FFF)]; }
+
+static bool figure_ready(void)
+{
+    if (!s_rom) {
+        size_t n = cyc_mod_copy_cart_payload(NULL, 0);
+        uint8_t *rom = n >= 0x40000 ? malloc(n) : NULL;
+        if (!rom || cyc_mod_copy_cart_payload(rom, n) != n) { free(rom); return false; }
+        s_rom = rom;
+    }
+    return true;
+}
+
+const uint8_t *art_rom(void) { return figure_ready() ? s_rom : NULL; }
+
+static bool match_sprites(void) { return nsr_peek(0x052E) == 0x60 && nsr_peek(0x052F) == 0x61 && nsr_peek(0x0530) == 0x62; }
+
+/* The console holds the heads of two teams at once for the pairings the game has (0E:D273); for
+ * any other it has tile bank 0, and nobody has a face. Those pieces, the tiles from $C0 on, come
+ * from the player's own team's bank, where he is one of $0A-$0F. */
+static bool unpaired(void) { return match_sprites() && !nsr_peek(0x0531) && figure_ready(); }
+
+/* The ball is in every team's bank, but the looks of some special shots ($8E, $91, $8F and $95's
+ * banana) only in the bank of the one team that has the shot; the console had them against no other. */
+static uint8_t ball_bank(int frame, uint8_t bank)
+{
+    static const uint8_t TEAM[14] = { 0x08, 0x08, 0x0A, 0x0A, 0x0A, 0, 0, 0, 0, 0, 0x07, 0x07, 0x0C, 0x0C };
+    uint8_t team = frame >= 0x16 && frame < 0x24 ? TEAM[frame - 0x16] : 0;
+    return team || !bank ? prg(14, 0xD273 + (unsigned)team) : bank;
+}
+static bool ball_away(void)
+{
+    if (!s_shown_valid || !match_sprites() || !figure_ready()) return false;
+    for (int i = 0; i < 64; i++)
+        if (s_shown[i].obj == 12 && s_shown[i].kind == 2) return ball_bank(s_shown[i].frame, nsr_peek(0x0531)) != nsr_peek(0x0531);
+    return false;
+}
+
+static const uint8_t *own_tile(const Owner *o, uint8_t tile)
+{
+    if (!s_shown_valid || tile < SHARED_TILES) return NULL;
+    if (o->obj == 12) return s_rom + 0x20000 + ball_bank(o->kind == 2 ? o->frame : 0, nsr_peek(0x0531)) * 0x400 + (tile & 0x3F) * 16;
+    if (o->obj > 12 || o->kind > 1) return NULL;
+    uint8_t m = nsr_peek((uint16_t)(0x0451 + o->obj)), team = nsr_peek((uint16_t)(0x0508 + o->kind));
+    if (team >= ORIGINAL_TEAMS) return NULL;
+    if (m < 0x0A && tile < 0xED) tile = (uint8_t)(tile + (tile < 0xDE ? 18 : 9));        /* a head: two tiles and one */
+    return s_rom + 0x20000 + prg(14, 0xD273 + (unsigned)team) * 0x400 + (tile & 0x3F) * 16;
+}
+
+/* Draw the frame's OAM over `out` (the background picture) by the console's rules: per line the
+ * first 8 slots in index order whose rows cover it (all of them with --sprites all); the lowest slot
+ * with an opaque pixel owns it; it shows unless its behind bit is set over an opaque background
+ * pixel; columns 0-7 only when $2001 bit 2 was set on that line. */
+static void draw_sprites(uint32_t *out)
+{
+    const uint8_t *oam = cyc_render_oam(), *bgop = cyc_frame_bg_opaque();
+    const int most = s_all_sprites ? 64 : 8;
+    const bool lone = unpaired(), away = ball_away();
+    int top[64], left[64];
+    for (int s = 0; s < 64; s++) {
+        int dx = 0, dy = 0;
+        if (s_shown_valid && oam[4 * s] < 0xEF) glide(&s_shown[s], &dx, &dy);
+        top[s] = oam[4 * s] + 1 + dy;
+        left[s] = oam[4 * s + 3] + dx;
+    }
+    const int vx = s_dx, vy = s_dy;
+    for (int y = 0; y < 240; y++) {
+        uint8_t mask = cyc_render_line_mask(y);
+        /* Sprites show only where enabled, and were chosen during the line
+         * before: with rendering off there, line y has none. */
+        if (!(mask & 0x10) || y == 0 || !(cyc_render_line_mask(y - 1) & 0x18)) continue;
+        int tall = cyc_render_line_sprite16(y) ? 16 : 8;
+        uint16_t table = cyc_render_line_sprite_table(y);
+        int sel[64], n = 0;
+        for (int s = 0; s < 64 && n < most; s++) {
+            int r = y - top[s];
+            if (r >= 0 && r < tall && (y < SPRITE_LINES || top[s] == oam[4 * s] + 1)) sel[n++] = s;
+        }
+        uint8_t taken[256] = { 0 };
+        for (int k = 0; k < n; k++) {
+            const uint8_t *e = oam + 4 * sel[k];
+            uint8_t tile = e[1], attr = e[2];
+            int x0 = left[sel[k]], y0 = top[sel[k]], row = y - y0;
+            if (attr & 0x80) row = tall - 1 - row;
+            uint16_t pat;
+            if (tall == 16) { pat = (uint16_t)(((tile & 1) ? 0x1000 : 0) + (tile & 0xFE) * 16 + (row >= 8 ? 16 : 0)); row &= 7; }
+            else pat = (uint16_t)(table + tile * 16);
+            const uint8_t *t = lone || (away && s_shown[sel[k]].obj == 12) ? own_tile(&s_shown[sel[k]], tile) : NULL;
+            uint8_t lo = t ? t[row] : cyc_render_chr((uint16_t)(pat + row)), hi = t ? t[row + 8] : cyc_render_chr((uint16_t)(pat + row + 8));
+            for (int c = 0; c < 8; c++) {
+                int x = x0 + c;
+                if (x > 255) break;
+                if (x < 0) continue;
+                if (x < 8 && !(mask & 0x04)) continue;
+                if (taken[x]) continue;
+                int col = (attr & 0x40) ? 7 - c : c;    /* column within the piece */
+                int bit = 7 - col;
+                int v = ((lo >> bit) & 1) | (((hi >> bit) & 1) << 1);
+                if (!v) continue;
+                uint32_t colour = cyc_render_color(16 + (attr & 3) * 4 + v);
+                taken[x] = 1;
+                if ((attr & 0x20) && y >= vy && y - vy < 240 && x >= vx && x - vx < 256 && bgop[(y - vy) * 256 + x - vx]) continue;
+                out[y * 256 + x] = colour;
+            }
+        }
+    }
+}
+
+/* ---- a player drawn from the game's own animation data ----------------------------- */
+
+typedef struct { uint32_t *out; int w, h, x, y, size; bool right; } Canvas;
+static void dot(const Canvas *c, int dx, int dy, uint32_t colour)       /* from the soles' middle; art looks left */
+{
+    int x0 = c->x + (c->right ? -1 - dx : dx) * c->size, y0 = c->y + dy * c->size;
+    for (int y = y0 < 0 ? 0 : y0; y < y0 + c->size && y < c->h; y++)
+        for (int x = x0 < 0 ? 0 : x0; x < x0 + c->size && x < c->w; x++) c->out[y * c->w + x] = colour;
+}
+
+static uint8_t  meta(unsigned a) { return s_rom[0x10000 + (a - 0x8000)]; }      /* 8K banks 08 and 09 */
+static unsigned meta16(unsigned a) { return meta(a) | (unsigned)meta(a + 1) << 8; }
+
+typedef struct {
+    int member, team;                                   /* his row; the team he is drawn as */
+    uint8_t head, kit[6], bank;                         /* the tiles from C0 up: 0, his own team's */
+} Figure;
+
+static void piece(const Canvas *c, const Figure *f, uint8_t tile, uint8_t attr, int dx, int dy)
+{
+    static const uint16_t FLAG3 = 1 << 4 | 1 << 7 | 1 << 9 | 1 << 2 | 1 << 6 | 1 << 11, FLAG7 = 1 << 2 | 1 << 6 | 1 << 11;   /* 0E:DD93 */
+    if (tile < 2 && f->head) tile = (uint8_t)(0xBE + 2 * f->head + tile);
+    else if (tile == 2 && f->head) tile = (uint8_t)(0xDD + f->head);
+    else if ((tile == 3 && FLAG3 >> f->team & 1) || (tile > 3 && tile < 8 && FLAG7 >> f->team & 1)) tile = (uint8_t)(tile + 0xEA);
+    const uint8_t banks[4] = { 0x60, 0x61, 0x62, f->bank ? f->bank : prg(14, 0xD273 + (unsigned)f->team) };
+    const uint8_t *t = s_rom + 0x20000 + banks[tile >> 6] * 0x400 + (tile & 0x3F) * 16;
+    for (int i = 0; i < 64; i++) {
+        int row = attr & 0x80 ? 7 - i / 8 : i / 8, col = attr & 0x40 ? 7 - i % 8 : i % 8;
+        int v = (t[row] >> (7 - col) & 1) | (t[row + 8] >> (7 - col) & 1) << 1;
+        if (!v) continue;
+        uint8_t nes = f->kit[3 * (attr & 1) + v - 1];
+        dot(c, dx - 4 + i % 8, i / 8 - dy, cyc_render_color_value(nes));
+    }
+}
+
+static void record(const Canvas *c, const Figure *f, unsigned p)
+{
+    uint8_t n;
+    while ((n = meta(p)) != 0) {
+        if (n == 0xFF) { record(c, f, meta16(p + 1)); p += 3; continue; }
+        bool each = n == 0xFE;
+        unsigned at = p + 1;                            /* one attribute, or a list of them */
+        if (each) { n = meta(p + 1); at = meta16(p + 2); p += 2; }
+        unsigned tiles = meta16(p + 2), place = meta16(p + 4);
+        for (unsigned i = 0; i < n; i++)
+            piece(c, f, meta(tiles + i), meta(at + (each ? i : 0)), (int8_t)meta(place + 2 * i), (int8_t)meta(place + 2 * i + 1));
+        p += 6;
+    }
+}
+
+static void draw_figure(const Canvas *c, const Figure *f, int frame) { record(c, f, meta16(0x8032 + 2 * (unsigned)frame)); }
+
+/* One of a side's players in the match now, `row` as $0451 has it, in the picture's own colours. */
+static void art_fielder(uint32_t *out, int side, int row, int frame, bool right, int x, int y)
+{
+    if (!figure_ready()) return;
+    Figure f = { row, cyc_cpu_ram()[0x0508 + side], 0, { 0 }, 0 };
+    if (row & 0x80) f.member = row & 0x7F;
+    else if (f.team) f.member = row >= 0x0A ? row - 0x0A : row - 1;
+    if (f.member < 0 || f.member >= 24 || f.team >= ORIGINAL_TEAMS) return;
+    f.head = (uint8_t)(f.team ? 0x0A + f.member % 6 : f.member % 10);
+    for (int i = 0; i < 6; i++) f.kit[i] = cyc_render_palette(0x11 + 8 * side + i + i / 3);
+    const Canvas c = { out, 256, SPRITE_LINES, x, y, 1, right };         /* the status bar begins there */
+    draw_figure(&c, &f, frame);
+}
+
+/* A ball (kind 2), a shadow or a number (3), as the game draws it. */
+static void thing(const Canvas *c, int kind, int frame)
+{
+    Figure f = { .bank = ball_bank(kind == 2 ? frame : 0, nsr_peek(0x0531)) };      /* the pairings' balls differ in a few pixels */
+    for (int i = 0; i < 6; i++) f.kit[i] = cyc_render_palette(0x11 + i + i / 3);
+    record(c, &f, meta16(meta16(0x8020 + 2 * (unsigned)kind) + 2 * (unsigned)frame));
+}
+
+static int nearer(const void *a, const void *b) { return ((const Man *)b)->far - ((const Man *)a)->far; }
+
+/* Everybody on a picture of the pitch `pan` columns further right. */
+static void draw_all(uint32_t *out, int pan)
+{
+    Man men[13];
+    if (!figure_ready()) return;
+    memcpy(men, s_all.man, sizeof men);
+    qsort(men, 13, sizeof men[0], nearer);
+    for (const Man *m = men; m < men + 13; m++) {
+        const Owner *o = &m->o;
+        const Went *w = &s_went[o->obj % 13];
+        const int age = (int)(nsr_frame() - w->since), left = s_smooth && age >= 0 && age < STEP ? STEP - 1 - age : 0;
+        if (o->kind > 2 || o->frame == 0x7F) continue;
+        Canvas c = { out, 256, SPRITE_LINES, o->x - pan + s_mx + w->dx * left / STEP, o->line + m->z + s_my - w->dy * left / STEP, 1, false };
+        if (c.x < -40 || c.x > 296) continue;
+        if (m->up) thing(&c, 3, 0);
+        c.y -= m->z + w->dz * left / STEP;
+        if (o->kind < 2 && m->marks & 0x40) { Canvas n = c; n.y -= 0x22; thing(&n, 3, 1 + (m->marks & 1)); }
+        if (o->kind == 2) { c.right = o->mirror; thing(&c, 2, o->frame); }
+        else if (o->frame < FRAMES) art_fielder(out, o->kind, m->row, o->frame, o->mirror, c.x, c.y);
+    }
+}
+
+/* ---- compositor ------------------------------------------------------------------- */
+
+/* Whether rendering stays on (or off) on every line of the frame. A line's
+ * mask is the one it started with; when the game switches rendering during a
+ * frame (between screens), the dot it did so is not known here, so such a frame
+ * is left to the native picture rather than rebuilt. */
+static bool steady_frame(void)
+{
+    bool on = (cyc_render_line_mask(0) & 0x18) != 0;
+    for (int y = 1; y < 240; y++)
+        if (((cyc_render_line_mask(y) & 0x18) != 0) != on) return false;
+    return true;
+}
+
+/* With a wide view the console's first lines, which may still be those of the other edge, are
+ * drawn from the ground as the parts beside them are. */
+static bool s_wide;
+static void top(uint32_t *out)
+{
+    static uint32_t ground[256 * 240];
+    for (int y = 0; y < 8 && pitch_line(y); y++)
+        if (y || pitch_ground(ground)) memcpy(out + y * 256, ground + y * 256, 256 * 4);
+}
+
+/* The console has no sprite that begins above the picture: men lose what hangs over its edge. */
+static void edges(uint32_t *out)
+{
+    static uint32_t all[256 * 240];
+    memcpy(all, out, sizeof all);
+    draw_all(all, 0);
+    for (int y = 0; y < SPRITE_LINES; y++)
+        if (y < 8 || y >= SPRITE_LINES - 8) memcpy(out + y * 256 + 8, all + y * 256 + 8, 248 * 4);
+}
+
+static int picture(uint32_t *out)
+{
+    if (!steady_frame()) return 0;
+    if (!unpaired() && !s_all_sprites && !s_smooth && !ball_away()) return 0;
+    if (!cyc_render_background(out)) return 0;
+    if (s_wide) top(out);
+    glide_view(out);
+    pitch_shift(s_dx, s_dy);
+    if (s_all_sprites && match_sprites())
+        for (int i = 0; i < s_lost.n; i++) {
+            const Lost *m = &s_lost.man[i];
+            art_fielder(out, m->obj >= 6, m->row, m->frame, m->right, m->x + s_mx, m->y + s_my);
+        }
+    if (s_all_sprites && match_sprites() && pitch_screen(0, 0, NULL, NULL)) edges(out);
+    draw_sprites(out);
+    pitch_shift(0, 0);
+    return 1;
+}
+
+/* The pitch on both sides of the console's picture: its ground and everybody on it, from the
+ * places the game has them at. The view stops at the pitch's ends; the status bar stays in the
+ * middle. The console's outer columns may hold tiles of the other edge: they are drawn anew. */
+enum { EDGE = 16, STRIP = 256 - 2 * EDGE };
+static int wide(uint32_t *out, int width, int x0, const uint32_t *native)
+{
+    static uint32_t mid[256 * 240], strip[256 * 240];
+    int cam;
+    if (!match_sprites() || !pitch_screen(0, 0, &cam, NULL)) return 0;
+    const int pitch = PITCH_W;
+    s_wide = true;
+    int ok = picture(mid);
+    s_wide = false;
+    if (!ok) memcpy(mid, native, sizeof mid);
+    int left = -cam - x0;
+    left = left < 0 ? 0 : left > pitch - width ? pitch - width : left;
+    int at = -cam - left;                                               /* where the console's picture stands in this one */
+    for (int y = 0; y < 240; y++)
+        if (pitch_line(y)) memcpy(out + y * width + at + EDGE, mid + y * 256 + EDGE, STRIP * 4);
+        else if (y < 230) memcpy(out + y * width + x0 + 8, mid + y * 256 + 8, 248 * 4);       /* the rest of it is backdrop */
+    for (int x = at + EDGE - (at + EDGE + STRIP - 1) / STRIP * STRIP; x < width; x += STRIP) {
+        if (x == at + EDGE) continue;                               /* columns x to x + STRIP - 1 */
+        int pan = x - at - EDGE;
+        pitch_shift(s_dx, s_dy);
+        pitch_pan(pan);
+        if (!pitch_ground(strip)) { pitch_pan(0); pitch_shift(0, 0); return 0; }
+        draw_all(strip, pan);
+        pitch_pan(0);
+        pitch_shift(0, 0);
+        for (int y = 0; y < 240; y++)
+            for (int i = 0; i < STRIP && pitch_line(y); i++)
+                if (x + i >= 0 && x + i < width) out[y * width + x + i] = strip[y * 256 + EDGE + i];
+    }
+    return 1;
+}
+
+bool nsr_view(const char *how)
+{
+    static const struct { const char *name; int mode; } VIEWS[] = {
+        { "narrow", NES_VIDEO_STOCK }, { "wide", NES_VIDEO_16_9 }, { "21:9", NES_VIDEO_21_9 }, { "32:9", NES_VIDEO_32_9 },
+        { "fit", NES_VIDEO_FIT } };
+    for (unsigned i = 0; i < sizeof VIEWS / sizeof VIEWS[0]; i++) {
+        if (strcmp(how, VIEWS[i].name)) continue;
+        cyc_video_set_mode(VIEWS[i].mode);
+        if (!VIEWS[i].mode) return true;
+        art_compositor_on();
+        return hooks_on();
+    }
+    return false;
+}
+
+static int compose(uint32_t *out, int width, int height, int native_x0, const uint32_t *native, void *user)
+{
+    (void)height; (void)user;
+    return width > 256 && wide(out, width, native_x0, native) ? 1 : width == 256 ? picture(out) : 0;
+}
+
+#if defined(_MSC_VER)
+#pragma section(".CRT$XCU", read)
+static void __cdecl register_picture(void);
+__declspec(allocate(".CRT$XCU")) void (__cdecl *register_picture_constructor)(void) = register_picture;
+#pragma comment(linker, "/include:register_picture_constructor")
+static void __cdecl register_picture(void)
+#else
+static void register_picture(void) __attribute__((constructor));
+static void register_picture(void)
+#endif
+{
+    if (!nes_mod_register_function_entry_plugin("art.draw", 0xDA05, on_draw) ||
+        !nes_mod_register_function_entry_plugin("art.hide", 0xD191, on_hide) ||
+        !nes_mod_register_function_entry_plugin("art.dma", 0xFECE, on_dma))
+        fprintf(stderr, "picture: hook registration failed\n");
+}

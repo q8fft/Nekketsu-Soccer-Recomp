@@ -1,0 +1,41 @@
+[game]
+output_prefix = "nekketsu_soccer"
+name = "Nekketsu Koukou Dodgeball-bu: Soccer Hen (Recomp)"
+cycle_accurate = true
+cycle_seed_file = "cycle_seeds.txt"
+
+[[mod_function_hook]]
+id = "art.draw"
+addr = 0xDA05
+length = 8
+crc32 = 0xAE2B154D
+
+[[mod_function_hook]]
+id = "art.hide"
+addr = 0xD191
+length = 8
+crc32 = 0x3269F56A
+
+[[mod_function_hook]]
+id = "art.dma"
+addr = 0xFECE
+length = 8
+crc32 = 0xE20A0AD6
+
+[[mod_function_hook]]
+id = "pace.draw"
+addr = 0xDCB1
+length = 8
+crc32 = 0x8ED393AA
+
+[[mod_function_hook]]
+id = "pace.screen"
+addr = 0xC15E
+length = 8
+crc32 = 0x580FD485
+
+[[mod_function_hook]]
+id = "pace.wait"
+addr = 0xE4F3
+length = 8
+crc32 = 0x97F487CA
