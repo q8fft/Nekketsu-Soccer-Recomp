@@ -26,9 +26,11 @@ python tools\package.py --rom C:\path\to\your-copy.nes
 
 `build.ps1` builds in `build\`: the engine (`nes_game.exe`), the launcher (`Nekketsu-Soccer-Recomp.exe`) and NESRecomp itself.
 NESRecomp translates your copy into C there, in `build\cycle-nes_game\generated\`, only to learn where the hooks of `game.toml` are;
-that code is not compiled into the programs. `package.py` puts everything together as the release has it, in
-`package\out\Nekketsu-Soccer-Recomp\` and `package\Nekketsu-Soccer-Recomp-1.0.zip`, and then searches the folder for any piece of
-your copy and for your user name. Open `Nekketsu-Soccer-Recomp.exe` there and choose your copy, as with the release.
+that code is not compiled into the programs. You can open `build\Nekketsu-Soccer-Recomp.exe` directly to test without packaging
+(it runs `nes_game.exe` beside it and skips background native compilation when `compiler\clang.exe` is absent). `package.py` puts
+everything together as the release has it, in `package\out\Nekketsu-Soccer-Recomp\` and `package\Nekketsu-Soccer-Recomp-1.0.zip`,
+and then searches the folder for any piece of your copy and for your user name. Open `Nekketsu-Soccer-Recomp.exe` there and choose
+your copy, as with the release.
 
 The programs built from this source do what the 1.0 release does. One difference: 1.0 also declared one hook site in `game.toml`
 that it never used, which is left out here. So the game compiled on a player's computer gets another name, and a package built
