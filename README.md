@@ -4,6 +4,8 @@
 
 By **[AthbiStudio](https://athbistudio.pages.dev/)**
 
+**Fully playable from start to finish.**
+
 The original drawings, animations, music, physics and timing, without the slowdown, the flicker and the disappearing
 characters of the old hardware. Widescreen and smooth motion are there for those who want them.
 
