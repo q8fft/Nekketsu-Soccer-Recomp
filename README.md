@@ -15,6 +15,16 @@ characters of the old hardware. Widescreen and smooth motion are there for those
 > **You need your own, legally obtained copy of the game.** This program contains no game data, no graphics, no music and no
 > game code, and it does not work without your copy. Please do not ask for one here.
 
+## Related project — Kun-Z
+
+Looking to go beyond the original game?
+
+**[Kun-Z](https://github.com/q8fft/Kun-Z)** is an independent,
+extended project featuring a native game engine and a no-code
+creative studio for creating custom teams, players, special shots,
+stadiums, tournaments, music and more.
+
+
 ## Supported game
 
 Only this one game works. Compare your file before you download:
