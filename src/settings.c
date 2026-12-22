@@ -1,7 +1,8 @@
 /* settings.c - the window of the program with only the original game: play, go on, and every setting (launcher.c opens it).
  *
  *   settings.ini          the picture and what of the console stays: this program's own
- *   engine/config.ini     the window, the sound and the controls: the engine reads and writes it too (cyc_settings.h)
+ *   engine/config.ini     the window, the sound and the controls: the engine reads and writes it too (cyc_settings.h);
+ *                         when run straight from build\ beside nes_game.exe, config.ini and SDL2.dll sit there instead
  *
  * What is changed is written at once. The game comes back here when Escape is pressed in it, and goes on where it was.
  */
@@ -17,7 +18,7 @@
 #pragma comment(linker, "\"/manifestdependency:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='amd64' publicKeyToken='6595b64144ccf1df' language='*'\"")
 
 #define OWN L"settings.ini"
-#define HOST L"engine\\config.ini"
+#define HOST (local_engine() ? L"config.ini" : L"engine\\config.ini")
 #define PLACE L"game\\place.state"
 #define BACK L"Local\\Nekketsu Soccer Recomp settings"       /* game.c: Escape was pressed */
 enum { ACTIONS = 8, NONE = -1, TICK = 1, SEEK = 2 };
@@ -36,6 +37,14 @@ static int  s_asking = NONE;                                  /* a button that w
 static BOOL s_released;
 
 /* ---- what is kept ---- */
+
+static BOOL file_there(const wchar_t *path) { DWORD a = GetFileAttributesW(path); return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY); }
+static BOOL local_engine(void)
+{
+    static int local;
+    if (!local) local = !file_there(L"engine\\NekketsuSoccer.exe") && file_there(L"nes_game.exe") ? 1 : -1;
+    return local > 0;
+}
 
 static const wchar_t *full(const wchar_t *file) { static wchar_t p[2][MAX_PATH]; static int n; n ^= 1; GetFullPathNameW(file, MAX_PATH, p[n], NULL); return p[n]; }
 static void put(const wchar_t *file, const wchar_t *section, const wchar_t *key, const wchar_t *value) { WritePrivateProfileStringW(section, key, value, full(file)); }
@@ -144,7 +153,7 @@ static BOOL gamepad(char out[32])                             /* what is pressed
     static Sdl s;
     static int state;
     if (!state) {
-        HMODULE d = LoadLibraryExW(full(L"engine\\SDL2.dll"), NULL, LOAD_WITH_ALTERED_SEARCH_PATH);
+        HMODULE d = LoadLibraryExW(full(local_engine() ? L"SDL2.dll" : L"engine\\SDL2.dll"), NULL, LOAD_WITH_ALTERED_SEARCH_PATH);
         static const char *const NAMES[] = { "SDL_Init", "SDL_SetHint", "SDL_NumJoysticks", "SDL_IsGameController", "SDL_GameControllerOpen", "SDL_GameControllerUpdate", "SDL_GameControllerGetButton",
             "SDL_GameControllerGetAxis", "SDL_GameControllerGetStringForButton", "SDL_GameControllerGetStringForAxis" };
         state = d ? 1 : 2;
@@ -210,9 +219,10 @@ static void play(BOOL go_on)
     ResetEvent(back);
     scaling();
     SetEnvironmentVariableW(L"NESRECOMP_REPLAY_RECORD", L"0");     /* the engine's own recorder, for those who develop it */
-    swprintf_s(line, 512, L"engine\\NekketsuSoccer.exe game\\cartridge.nes --view %s --motion %s --pace %s --sprites %s --place " PLACE L"%s%s", own(L"Screen", L"4:3"),
+    swprintf_s(line, 512, L"%s game\\cartridge.nes --view %s --motion %s --pace %s --sprites %s --place " PLACE L"%s%s",
+        local_engine() ? L"nes_game.exe" : L"engine\\NekketsuSoccer.exe", own(L"Screen", L"4:3"),
         *own(L"SmoothMotion", L"0") == '1' ? L"smooth" : L"steps", *own(L"RemoveSlowdown", L"1") == '1' ? L"steady" : L"console", *own(L"RemoveFlicker", L"1") == '1' ? L"all" : L"console",
-        go_on ? L" --go-on" : L"", opened ? L"" : L" --intro engine\\intro.png");
+        go_on ? L" --go-on" : L"", opened ? L"" : local_engine() ? L" --intro intro.png" : L" --intro engine\\intro.png");
     opened = TRUE;
     if (CreateProcessW(NULL, line, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi)) {
         AllowSetForegroundWindow(pi.dwProcessId);
